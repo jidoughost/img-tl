@@ -1,0 +1,116 @@
+# img-tl
+
+Translate text baked into images (menus, UI textures, banners, sprites, title art) with exact pixel-dimension preservation: **`PNG + sidecar.tl.json -> exact-size .en.png`**.
+
+Every pixel outside declared regions stays bit-for-bit identical to the source image. Offline deterministic rendering (`method: "render"` with `erase_method` in `solid` / `edge-fill` / `clear`) requires **only Pillow** and zero API keys; optional generative erase/redraw plugs into Gemini (`img-tl[gemini]`) or any custom `ImageProvider` behind an atomic content-addressed disk cache.
+
+## Install
+
+```bash
+# Offline deterministic rendering + clean-plate erasing (Pillow only)
+pip install img-tl
+
+# With Gemini generative erase / redraw / region detection
+pip install "img-tl[gemini]"
+```
+
+## Quick Start
+
+Create a sibling `<image>.tl.json` beside `menu.png`:
+
+```json
+{
+  "image": "menu.png",
+  "regions": [
+    {
+      "id": "start",
+      "box": [16, 12, 96, 20],
+      "jp": "はじめから",
+      "en": "NEW GAME",
+      "method": "render",
+      "erase_method": "solid",
+      "fill": "#FFFFFF",
+      "stroke": { "color": "#000000", "width": 1 },
+      "align": "center",
+      "fit": "shrink"
+    }
+  ]
+}
+```
+
+Run:
+
+```bash
+# Accepts either the PNG or the .tl.json directly
+img-tl run menu.png
+img-tl run menu.tl.json --fonts fonts.json --review review.html
+
+# Batch a directory (add -r / --recursive for nested folders)
+img-tl run-dir assets/ --recursive --review reviews/
+
+# Auto-detect source text regions (requires GEMINI_API_KEY + img-tl[gemini])
+img-tl detect menu.png --write-sidecar
+```
+
+Output is written to `menu.en.png` beside the input. Generative calls are cached under `.imgtl-cache/` so re-runs and style tweaks never re-bill.
+
+## Configuration (Optional — Only for Generative / Detect Calls)
+
+Precedence: **CLI flags** (`--model`, `--erase-model`, `--detect-model`) > **environment variables** > **`--env` / `~/.config/img-tl/.env`** > defaults.
+
+```env
+GEMINI_API_KEY=...
+NANO_MODEL=gemini-3-pro-image           # optional: generative redraw
+NANO_ERASE_MODEL=gemini-3.1-flash-image # optional: generative clean-plate erase
+DETECT_MODEL=gemini-3.5-flash           # optional: region detection
+```
+
+Offline runs (`method: "render"` with `erase_method` in `solid` / `edge-fill` / `clear`) succeed without `GEMINI_API_KEY`.
+
+## Sidecar Reference (`<image>.tl.json`)
+
+Required per region: `id`, `box` (`[x, y, w, h]`, `w > 0`, `h > 0`), `jp`, `en`.
+
+| Field | Values / Type | Notes |
+|---|---|---|
+| `method` | `"render"` \| `"nano-oneshot"` \| `"nano-twostep"` | Default `"render"`. |
+| `erase_method` | `"nano"` \| `"edge-fill"` \| `"clear"` \| `"solid"` | Default `"nano"`. `solid` uses perimeter median RGB (or `erase_color`); `edge-fill` interpolates a Coons patch from the 1px border; `clear` produces a transparent plate for sprites. |
+| `erase_color` | `"#RRGGBB"` | Optional exact RGB color for `erase_method: "solid"`. |
+| `erase_notes` | `string` | Erase-only context hint (never sent to the redraw model). |
+| `alpha_policy` | `"preserve"` \| `"replace"` | Default `"preserve"` (reattaches source alpha). Use `"replace"` for transparent text sprites (`render`, or `nano-*` with `backdrop`). |
+| `font` | registry name or file path | Optional. Resolves via `--fonts fonts.json`, direct `.ttf`/`.otf` path, or cross-platform system sans fallback. |
+| `fill`, `stroke`, `glow` | color / `{color, width}` / `{color, radius, strength}` | Deterministic `render` styling. |
+| `align` | `"left"` \| `"center"` \| `"right"` | Default `"left"`. |
+| `orientation` | `"horizontal"` \| `"vertical"` | Supports right-to-left top-to-bottom *tategaki* columns (with automatic uniform glyph sizing across sibling vertical regions). |
+| `font_px`, `pad_px`, `fit` | `int` / `int` / `"clip"` \| `"shrink"` | `fit: "shrink"` steps `font_px` down to a 5px floor until rasterized pixels fit inside `[pad_px, w - pad_px)`. |
+| `crisp` | `bool` | 1-bit un-antialiased glyph rasterization for `render`; `NEAREST` downsample for `nano-*`. |
+| `upscale` | `int >= 1` | Nearest-neighbor upscale before `nano-*` calls, downsampled back (`NEAREST` if `crisp`, else `BOX`). |
+| `backdrop`, `backdrop_tol`, `backdrop_despill` | `"#RRGGBB"` / `int` / `bool` | Solid chroma-key backdrop for transparent `nano-*` sprites, with 1px edge despill (`backdrop_despill: true`). |
+| `target` | `[x, y, w, h]` | Optional decoupled insertion box (wipe `box`, render replacement at `target`). |
+| `candidates`, `notes` | `list[str]` / `string` | A/B candidate generation for `--candidates --review` HTML sheets; redraw hint for `nano-*`. |
+
+## Python API
+
+```python
+from PIL import Image
+import imgtl
+
+sc = imgtl.load_sidecar("menu.tl.json")
+img = Image.open("menu.png").convert("RGBA")
+out, results = imgtl.translate_image(img, sc, provider=None, registry=None)
+out.save("menu.en.png")
+```
+
+For interactive box-authoring loops, see `imgtl.detect_regions`, `imgtl.preview_region`, `imgtl.clean_plate`, and `imgtl.crop`.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest -q
+ruff check src tests
+```
+
+## License
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
