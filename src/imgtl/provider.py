@@ -26,27 +26,47 @@ class ImageProvider(ABC):
 
 
 class CachingProvider(ImageProvider):
-    def __init__(self, inner: ImageProvider, cache_dir):
+    """Content-addressed on-disk cache for generative ``ImageProvider`` calls.
+
+    Supports layered caches via ``read_only_dirs`` (for example an approved
+    committed cache directory) while writing new calls only into ``cache_dir``.
+    Pass ``cache_dir=None`` for strict read-only replay (cache misses raise
+    ``KeyError`` without calling ``inner``).
+    """
+
+    def __init__(self, inner: ImageProvider, cache_dir, *, read_only_dirs=()):
         self.inner = inner
-        self.cache_dir = Path(cache_dir)
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else None
+        self.read_only_dirs = tuple(Path(d) for d in read_only_dirs if d is not None)
+        if self.cache_dir is not None:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.billed_calls = 0
 
     def cache_tag(self) -> str:
         return self.inner.cache_tag()
 
-    def _key(self, op: str, arg: str, png: bytes) -> Path:
+    def cache_filename(self, op: str, arg: str, png: bytes) -> str:
         h = hashlib.sha256()
         for part in (op, self.inner.cache_tag(), arg):
             h.update(part.encode("utf-8"))
             h.update(b"\0")
         h.update(png)
-        return self.cache_dir / f"{op}-{h.hexdigest()}.png"
+        return f"{op}-{h.hexdigest()}.png"
+
+    def _key(self, op: str, arg: str, png: bytes) -> Path:
+        base = self.cache_dir if self.cache_dir is not None else Path(".")
+        return base / self.cache_filename(op, arg, png)
 
     def _cached(self, op: str, arg: str, png: bytes, fn) -> bytes:
-        key = self._key(op, arg, png)
-        if key.exists():
-            return key.read_bytes()
+        filename = self.cache_filename(op, arg, png)
+        search_dirs = ([self.cache_dir] if self.cache_dir is not None else []) + list(self.read_only_dirs)
+        for root in search_dirs:
+            candidate = root / filename
+            if candidate.is_file():
+                return candidate.read_bytes()
+        if self.cache_dir is None:
+            raise KeyError(f"cache miss in read-only mode: {filename}")
+        key = self.cache_dir / filename
         self.billed_calls += 1
         out = fn(png, arg)
         tmp = key.with_name(f"{key.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}")

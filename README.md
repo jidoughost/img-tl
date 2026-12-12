@@ -41,12 +41,12 @@ Create a sibling `<image>.tl.json` beside `menu.png`:
 Run:
 
 ```bash
-# Accepts either the PNG or the .tl.json directly
-img-tl run menu.png
+# Accepts either the PNG or the .tl.json directly (--verify enforces 0 changed pixels outside boxes)
+img-tl run menu.png --verify
 img-tl run menu.tl.json --fonts fonts.json --review review.html
 
 # Batch a directory (add -r / --recursive for nested folders)
-img-tl run-dir assets/ --recursive --review reviews/
+img-tl run-dir assets/ --recursive --verify --review reviews/
 
 # Auto-detect source text regions (requires GEMINI_API_KEY + img-tl[gemini])
 img-tl detect menu.png --write-sidecar
@@ -101,7 +101,11 @@ out, results = imgtl.translate_image(img, sc, provider=None, registry=None)
 out.save("menu.en.png")
 ```
 
-For interactive box-authoring loops, see `imgtl.detect_regions`, `imgtl.preview_region`, `imgtl.clean_plate`, and `imgtl.crop`.
+For interactive box-authoring loops and workbench integrations, see:
+- `imgtl.detect_regions`, `imgtl.preview_region`, `imgtl.clean_plate`, `imgtl.crop`
+- `imgtl.CachingProvider(inner, work_cache, read_only_dirs=[approved_cache])` (or `cache_dir=None` for strict read-only replay)
+- `imgtl.verify_region_bounds(original, output, sidecar)` (`(changed_inside, changed_outside)`)
+- `imgtl.measure_source_ink`, `imgtl.tighten_glyph_box`, `imgtl.measure_text_ink`, `imgtl.fit_font_px`
 
 ## Development
 

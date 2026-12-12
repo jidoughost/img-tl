@@ -9,7 +9,7 @@ from PIL import Image
 
 from .detect import GeminiDetector, detect_regions
 from .fonts import FontRegistry
-from .pipeline import translate_image
+from .pipeline import translate_image, verify_region_bounds
 from .provider import CachingProvider, ImageProvider, NanoBananaProvider
 from .review import build_review_html
 from .sidecar import Region, Sidecar, load_sidecar, save_sidecar
@@ -102,11 +102,25 @@ def _output_path(image_path: Path) -> Path:
     return image_path.with_name(f"{image_path.stem}.en.png")
 
 
-def run_image(image_path, provider, registry, collect_candidates, review_path=None) -> Path:
+def run_image(
+    image_path,
+    provider,
+    registry,
+    collect_candidates,
+    review_path=None,
+    *,
+    verify: bool = False,
+) -> Path:
     image_path = _resolve_image_path(image_path)
     sc = load_sidecar(_sidecar_path(image_path))
     original = Image.open(image_path).convert("RGBA")
     out_img, results = translate_image(original, sc, provider, registry, collect_candidates)
+    if verify:
+        _inside, outside = verify_region_bounds(original, out_img, sc)
+        if outside > 0:
+            raise SystemExit(
+                f"{image_path.name}: verification failed ({outside} pixels changed outside declared regions)"
+            )
     out_path = _output_path(image_path)
     out_img.save(out_path)
     if review_path:
@@ -128,6 +142,7 @@ def main(argv=None) -> int:
         p.add_argument("--env")
         p.add_argument("--model", help="Override generative edit model ID")
         p.add_argument("--erase-model", help="Override generative erase model ID")
+        p.add_argument("--verify", action="store_true", help="Fail if any pixel changed outside declared regions")
         if name == "run-dir":
             p.add_argument("-r", "--recursive", action="store_true", help="Walk subdirectories recursively")
 
@@ -183,7 +198,7 @@ def main(argv=None) -> int:
         provider = getattr(provider, "inner", provider)
 
     if args.cmd == "run":
-        run_image(target, provider, registry, args.candidates, args.review)
+        run_image(target, provider, registry, args.candidates, args.review, verify=args.verify)
     else:
         pattern = "**/*.png" if args.recursive else "*.png"
         for img in sorted(target.glob(pattern)):
@@ -194,5 +209,5 @@ def main(argv=None) -> int:
                 rel = img.relative_to(target)
                 review = (Path(args.review) / rel).with_suffix(".html")
                 review.parent.mkdir(parents=True, exist_ok=True)
-            run_image(img, provider, registry, args.candidates, review)
+            run_image(img, provider, registry, args.candidates, review, verify=args.verify)
     return 0

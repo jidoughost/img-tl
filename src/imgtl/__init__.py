@@ -10,7 +10,8 @@ from PIL import Image
 
 from .detect import DraftRegion, FakeDetector, GeminiDetector, RegionDetector, detect_regions
 from .fonts import FontRegistry, discover_default_font, resolve_font
-from .pipeline import RegionResult, translate_image, translate_region
+from .inspect import fit_font_px, measure_source_ink, measure_text_ink, tighten_glyph_box
+from .pipeline import RegionResult, translate_image, translate_region, verify_region_bounds
 from .preview import PreviewResult, clean_plate, crop, preview_region
 from .provider import CachingProvider, ImageProvider, NanoBananaProvider
 from .review import build_review_html
@@ -37,14 +38,19 @@ __all__ = [
     "crop",
     "detect_regions",
     "discover_default_font",
+    "fit_font_px",
     "load_sidecar",
+    "measure_source_ink",
+    "measure_text_ink",
     "preview_region",
     "resolve_font",
     "save_sidecar",
+    "tighten_glyph_box",
     "to_image",
     "to_rgba",
     "translate_image",
     "translate_region",
+    "verify_region_bounds",
 ]
 
 

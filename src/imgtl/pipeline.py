@@ -12,7 +12,7 @@ from __future__ import annotations
 import io
 import statistics
 from dataclasses import dataclass, replace
-from PIL import Image, ImageColor
+from PIL import Image, ImageChops, ImageColor, ImageDraw
 
 from . import chroma as _chroma
 from . import render as _render
@@ -423,3 +423,43 @@ def translate_image(original, sc, provider, registry, collect_candidates=False):
         else:
             out.paste(winner.crop, (px, py), winner.crop)
     return out, all_results
+
+
+def verify_region_bounds(
+    original: Image.Image,
+    output: Image.Image,
+    sidecar,
+) -> tuple[int, int]:
+    """Count RGBA pixels that changed inside vs. outside ``sidecar``'s declared
+    ``box`` / ``target`` rectangles.
+
+    Returns ``(changed_inside, changed_outside)``. Raises ``ValueError`` if
+    ``output.size != original.size``.
+    """
+    orig = original.convert("RGBA")
+    out = output.convert("RGBA")
+    if orig.size != out.size:
+        raise ValueError(f"size mismatch: original {orig.size} != output {out.size}")
+
+    delta = ImageChops.difference(orig, out)
+    r, g, b, a = delta.split()
+    changed_mask = ImageChops.lighter(ImageChops.lighter(r, g), ImageChops.lighter(b, a)).point(
+        lambda v: 255 if v else 0
+    )
+    if changed_mask.getbbox() is None:
+        return (0, 0)
+
+    allowed = Image.new("L", orig.size, 0)
+    draw = ImageDraw.Draw(allowed)
+    for region in sidecar.regions:
+        for rect in (region.box, region.target):
+            if rect is None:
+                continue
+            rx, ry, rw, rh = rect
+            draw.rectangle([rx, ry, rx + rw - 1, ry + rh - 1], fill=255)
+
+    inside_mask = ImageChops.multiply(changed_mask, allowed)
+    outside_mask = ImageChops.subtract(changed_mask, allowed)
+    changed_inside = inside_mask.histogram()[255]
+    changed_outside = outside_mask.histogram()[255]
+    return (changed_inside, changed_outside)
