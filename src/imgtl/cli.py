@@ -133,12 +133,19 @@ def run_image(
     output_dir: Path | None = None,
     root_dir: Path | None = None,
     skip_empty: bool = True,
+    variations: int = 1,
 ) -> Path:
     image_path = _resolve_image_path(image_path)
     sc = load_sidecar(_sidecar_path(image_path))
     original = Image.open(image_path).convert("RGBA")
     out_img, results = translate_image(
-        original, sc, provider, registry, collect_candidates, skip_empty=skip_empty
+        original,
+        sc,
+        provider,
+        registry,
+        collect_candidates,
+        skip_empty=skip_empty,
+        variations=variations,
     )
     if verify:
         _inside, outside = verify_region_bounds(original, out_img, sc)
@@ -189,6 +196,12 @@ def main(argv=None) -> int:
         p.add_argument("--model", help="Override generative edit model ID")
         p.add_argument("--erase-model", help="Override generative erase model ID")
         p.add_argument("--verify", action="store_true", help="Fail if any pixel changed outside declared regions")
+        p.add_argument(
+            "--variations",
+            type=int,
+            default=1,
+            help="Generate N cached takes per nano-* region for review comparison (pin winner via sidecar 'variation')",
+        )
         p.add_argument(
             "--allow-empty",
             action="store_true",
@@ -368,6 +381,7 @@ def main(argv=None) -> int:
             verify=args.verify,
             output_dir=args.output_dir,
             skip_empty=skip_empty,
+            variations=args.variations,
         )
     else:
         pattern = "**/*.png" if args.recursive else "*.png"
@@ -389,5 +403,6 @@ def main(argv=None) -> int:
                 output_dir=args.output_dir,
                 root_dir=target,
                 skip_empty=skip_empty,
+                variations=args.variations,
             )
     return 0

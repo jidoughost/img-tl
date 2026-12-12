@@ -67,6 +67,36 @@ img-tl run menu.tl.json --fonts fonts.json --review review.html
 
 Without `-o / --output-dir`, output is written to `<stem>.en.png` beside the input. Generative calls are cached under `.imgtl-cache/` so re-runs and style tweaks never re-bill.
 
+## Logo & Stylized Art Workflow (Gemini)
+
+Flat UI labels use deterministic `method: "render"`. Painted **title logos, emblems, and stylized banners** use Gemini (`nano-oneshot` or `nano-twostep`) with chroma-key transparency, surrounding art context, and multi-take review:
+
+1. **Detect & auto-prep:** `img-tl detect title.png --write-sidecar --auto-style` marks stylized artwork as `method: "nano-oneshot"`. For transparent logos, `auto-style` automatically picks the safest chroma-key `backdrop` (`#00FF00` / `#FF00FF` / `#0000FF`), sets `alpha_policy: "replace"`, and adds `upscale: 2` or `4` for low-resolution pixel logos.
+2. **Add art direction in `title.tl.json`:**
+   ```json
+   {
+     "id": "title_logo",
+     "box": [40, 24, 240, 96],
+     "jp": "星海の戦記",
+     "en": "CHRONICLES OF THE STAR SEA",
+     "method": "nano-oneshot",
+     "candidates": ["nano-oneshot", "nano-twostep"],
+     "alpha_policy": "replace",
+     "backdrop": "#FF00FF",
+     "backdrop_despill": true,
+     "upscale": 2,
+     "context_pad": 16,
+     "variation": 1,
+     "notes": "Keep the metallic silver bevel, gold drop shadow, and arched sword-emblem framing; match the brush-lettering energy."
+   }
+   ```
+3. **Generate multiple takes & compare side-by-side:**
+   ```bash
+   img-tl run title.png --candidates --variations 4 --review logo-takes.html
+   ```
+   Open `logo-takes.html` to compare `nano-oneshot#1..#4` and `nano-twostep#1..#4`. Every take is cached in `.imgtl-cache/`.
+4. **Pin the winning take:** Set `"method": "nano-oneshot"` and `"variation": 3` (whichever take won) in `title.tl.json`. Future `img-tl run-dir assets/ -o build/ --verify` builds replay that exact cached logo deterministically (with `context_pad` trimmed back to `box` so `0` pixels change outside the logo region).
+
 ## Configuration (Optional — Only for Generative / Detect Calls)
 
 Precedence: **CLI flags** (`--model`, `--erase-model`, `--detect-model`) > **environment variables** > **`--env` / `~/.config/img-tl/.env`** > defaults.
@@ -98,7 +128,9 @@ Required per region: `id`, `box` (`[x, y, w, h]`, `w > 0`, `h > 0`), `jp`, `en`.
 | `font_px`, `pad_px`, `fit` | `int` / `int` / `"clip"` \| `"shrink"` | `fit: "shrink"` steps `font_px` down to a 5px floor until rasterized pixels fit inside `[pad_px, w - pad_px)`. |
 | `crisp` | `bool` | 1-bit un-antialiased glyph rasterization for `render`; `NEAREST` downsample for `nano-*`. |
 | `upscale` | `int >= 1` | Nearest-neighbor upscale before `nano-*` calls, downsampled back (`NEAREST` if `crisp`, else `BOX`). |
-| `backdrop`, `backdrop_tol`, `backdrop_despill` | `"#RRGGBB"` / `int` / `bool` | Solid chroma-key backdrop for transparent `nano-*` sprites, with 1px edge despill (`backdrop_despill: true`). |
+| `backdrop`, `backdrop_tol`, `backdrop_despill` | `"#RRGGBB"` / `int` / `bool` | Solid chroma-key backdrop for transparent `nano-*` sprites/logos, with 1px edge despill (`backdrop_despill: true`). |
+| `context_pad` | `int >= 0` | Optional surrounding pixel margin sent to `nano-*` for seamless art/lighting continuity, trimmed back to exact `box` before pasting. |
+| `variation` | `int >= 1` | Pinned take index for `nano-*` redraws (use `--variations N --review` to compare takes, then set `"variation": K` to lock in the winner). |
 | `target` | `[x, y, w, h]` | Optional decoupled insertion box (wipe `box`, render replacement at `target`). |
 | `candidates`, `notes` | `list[str]` / `string` | A/B candidate generation for `--candidates --review` HTML sheets; redraw hint for `nano-*`. |
 

@@ -281,7 +281,26 @@ def _translate_region_decoupled(original, region, provider, registry):
     ]
 
 
-def translate_region(original, region, provider, registry, methods):
+def _variation_prompt(base_prompt: str, variation: int) -> str:
+    """Keep variation 1 byte-identical to existing prompts/cache keys; tag takes >= 2."""
+    if variation <= 1:
+        return base_prompt
+    return f"{base_prompt} [variation {variation}]"
+
+
+def _expanded_crop_box(image: Image.Image, box: tuple[int, int, int, int], context_pad: int):
+    """Return ``(expanded_box, inner_offset_in_expanded)`` clamped to ``image.size``."""
+    x, y, w, h = box
+    if context_pad <= 0:
+        return (x, y, x + w, y + h), (0, 0)
+    ex0 = max(0, x - context_pad)
+    ey0 = max(0, y - context_pad)
+    ex1 = min(image.width, x + w + context_pad)
+    ey1 = min(image.height, y + h + context_pad)
+    return (ex0, ey0, ex1, ey1), (x - ex0, y - ey0)
+
+
+def translate_region(original, region, provider, registry, methods, *, variations: int = 1):
     if region.target is not None and tuple(region.target) != tuple(region.box):
         return _translate_region_decoupled(original, region, provider, registry)
 
@@ -289,6 +308,16 @@ def translate_region(original, region, provider, registry, methods):
     orig_crop = original.crop((x, y, x + w, y + h)).convert("RGBA")
     orig_alpha = orig_crop.getchannel("A")
     chroma_png, backdrop_rgb = _prepare_erase_chroma(orig_crop, region)
+
+    # Optional surrounding visual context for stylized nano-* logos (trimmed back to exact box)
+    exp_box, (inner_dx, inner_dy) = _expanded_crop_box(original, region.box, region.context_pad)
+    exp_w, exp_h = exp_box[2] - exp_box[0], exp_box[3] - exp_box[1]
+    if region.context_pad > 0 and (exp_w != w or exp_h != h):
+        exp_crop = original.crop(exp_box).convert("RGBA")
+        exp_chroma_png, _ = _prepare_erase_chroma(exp_crop, region)
+    else:
+        exp_crop = orig_crop
+        exp_chroma_png = chroma_png
 
     vhint = (
         " The original Japanese is written vertically (top-to-bottom, "
@@ -298,6 +327,7 @@ def translate_region(original, region, provider, registry, methods):
         else ""
     )
 
+    total_takes = max(1, int(variations))
     plate_cache = None
     results = []
     for method in methods:
@@ -306,43 +336,30 @@ def translate_region(original, region, provider, registry, methods):
                 f"region {region.id!r}: alpha_policy 'replace' requires render "
                 "or backdrop; image-model output cannot prove replacement alpha"
             )
-        if method == "nano-oneshot":
-            prompt = (
-                f"Replace the Japanese text in this image with the English "
-                f'text "{region.en}". Keep everything else pixel-identical.{vhint} '
-                f"{region.notes}"
-            )
-            result_rgb = _from_png(provider.edit(chroma_png, prompt)).convert("RGB")
-            result_rgb = _downsample_from_nano(result_rgb, (w, h), region)
-            plate = None
-            crop = (
-                _chroma.key_out(
-                    result_rgb,
-                    backdrop_rgb,
-                    tol=region.backdrop_tol,
-                    despill=region.backdrop_despill,
-                )
-                if backdrop_rgb is not None
-                else result_rgb.convert("RGBA")
-            )
+        if method in ("nano-oneshot", "nano-twostep"):
+            if total_takes > 1:
+                take_indices = list(range(1, total_takes + 1))
+                if region.variation not in take_indices:
+                    take_indices.append(region.variation)
+            else:
+                take_indices = [region.variation]
         else:
-            if plate_cache is None:
-                raw_plate = _clean_plate(orig_crop, chroma_png, region, provider)
-                plate_cache = raw_plate.resize(orig_crop.size, _plate_resample_filter(region))
-            plate = plate_cache
-            if method == "nano-twostep":
-                prompt = (
-                    f'Add the English text "{region.en}" onto this image '
-                    f"where text was removed.{vhint} {region.notes}"
+            take_indices = [1]
+
+        for take_idx in take_indices:
+            label = f"{method}#{take_idx}" if len(take_indices) > 1 else method
+            if method == "nano-oneshot":
+                base_prompt = (
+                    f"Replace the Japanese text in this image with the English "
+                    f'text "{region.en}". Keep everything else pixel-identical.{vhint} '
+                    f"{region.notes}"
                 )
-                plate_for_edit = (
-                    _chroma.flatten_onto_plate(plate, backdrop_rgb)
-                    if backdrop_rgb is not None
-                    else plate.convert("RGB")
-                )
-                edit_png = _to_png(_upscale_for_nano(plate_for_edit, region.upscale))
-                result_rgb = _from_png(provider.edit(edit_png, prompt)).convert("RGB")
-                result_rgb = _downsample_from_nano(result_rgb, (w, h), region)
+                prompt = _variation_prompt(base_prompt, take_idx)
+                result_rgb = _from_png(provider.edit(exp_chroma_png, prompt)).convert("RGB")
+                result_rgb = _downsample_from_nano(result_rgb, (exp_w, exp_h), region)
+                if exp_w != w or exp_h != h:
+                    result_rgb = result_rgb.crop((inner_dx, inner_dy, inner_dx + w, inner_dy + h))
+                plate = None
                 crop = (
                     _chroma.key_out(
                         result_rgb,
@@ -353,46 +370,82 @@ def translate_region(original, region, provider, registry, methods):
                     if backdrop_rgb is not None
                     else result_rgb.convert("RGBA")
                 )
-            elif method == "render":
-                try:
-                    font_path = resolve_font(region.font, registry)
-                except ValueError as exc:
-                    raise ValueError(f"region {region.id!r}: {exc}") from exc
-                render_base = plate.convert("RGBA")
-                if region.alpha_policy == "replace":
-                    render_base.putalpha(_clean_plate_alpha(orig_crop, region))
-                drawn = _render.render_text(
-                    render_base,
-                    region.en,
-                    font_path,
-                    fill=region.fill or "#FFFFFF",
-                    stroke=region.stroke,
-                    glow=region.glow,
-                    align=region.align,
-                    orientation=region.orientation,
-                    pad=region.pad_px,
-                    font_px=region.font_px,
-                    fit=region.fit,
-                    crisp=region.crisp,
-                )
-                result_img = (
-                    drawn if region.alpha_policy == "replace" else drawn.convert("RGB")
-                )
-                crop = result_img.resize((w, h)).convert("RGBA")
             else:
-                raise ValueError(f"unknown method {method!r}")
+                if plate_cache is None:
+                    raw_plate = _clean_plate(orig_crop, chroma_png, region, provider)
+                    plate_cache = raw_plate.resize(orig_crop.size, _plate_resample_filter(region))
+                plate = plate_cache
+                if method == "nano-twostep":
+                    base_prompt = (
+                        f'Add the English text "{region.en}" onto this image '
+                        f"where text was removed.{vhint} {region.notes}"
+                    )
+                    prompt = _variation_prompt(base_prompt, take_idx)
+                    if exp_w != w or exp_h != h:
+                        twostep_base = exp_crop.copy()
+                        twostep_base.paste(plate.convert("RGBA"), (inner_dx, inner_dy))
+                    else:
+                        twostep_base = plate
+                    plate_for_edit = (
+                        _chroma.flatten_onto_plate(twostep_base, backdrop_rgb)
+                        if backdrop_rgb is not None
+                        else twostep_base.convert("RGB")
+                    )
+                    edit_png = _to_png(_upscale_for_nano(plate_for_edit, region.upscale))
+                    result_rgb = _from_png(provider.edit(edit_png, prompt)).convert("RGB")
+                    result_rgb = _downsample_from_nano(result_rgb, (exp_w, exp_h), region)
+                    if exp_w != w or exp_h != h:
+                        result_rgb = result_rgb.crop((inner_dx, inner_dy, inner_dx + w, inner_dy + h))
+                    crop = (
+                        _chroma.key_out(
+                            result_rgb,
+                            backdrop_rgb,
+                            tol=region.backdrop_tol,
+                            despill=region.backdrop_despill,
+                        )
+                        if backdrop_rgb is not None
+                        else result_rgb.convert("RGBA")
+                    )
+                elif method == "render":
+                    try:
+                        font_path = resolve_font(region.font, registry)
+                    except ValueError as exc:
+                        raise ValueError(f"region {region.id!r}: {exc}") from exc
+                    render_base = plate.convert("RGBA")
+                    if region.alpha_policy == "replace":
+                        render_base.putalpha(_clean_plate_alpha(orig_crop, region))
+                    drawn = _render.render_text(
+                        render_base,
+                        region.en,
+                        font_path,
+                        fill=region.fill or "#FFFFFF",
+                        stroke=region.stroke,
+                        glow=region.glow,
+                        align=region.align,
+                        orientation=region.orientation,
+                        pad=region.pad_px,
+                        font_px=region.font_px,
+                        fit=region.fit,
+                        crisp=region.crisp,
+                    )
+                    result_img = (
+                        drawn if region.alpha_policy == "replace" else drawn.convert("RGB")
+                    )
+                    crop = result_img.resize((w, h)).convert("RGBA")
+                else:
+                    raise ValueError(f"unknown method {method!r}")
 
-        if region.alpha_policy == "preserve":
-            crop.putalpha(orig_alpha)
-        results.append(
-            RegionResult(
-                region.id,
-                method,
-                crop,
-                None if plate is None else plate.copy(),
-                orig_crop,
+            if region.alpha_policy == "preserve":
+                crop.putalpha(orig_alpha)
+            results.append(
+                RegionResult(
+                    region.id,
+                    label,
+                    crop,
+                    None if plate is None else plate.copy(),
+                    orig_crop,
+                )
             )
-        )
     return results
 
 
@@ -404,6 +457,7 @@ def translate_image(
     collect_candidates=False,
     *,
     skip_empty: bool = False,
+    variations: int = 1,
 ):
     original = original.convert("RGBA")
     out = original.copy()
@@ -415,9 +469,16 @@ def translate_image(
         methods = [region.method]
         if collect_candidates and region.candidates:
             methods = list(dict.fromkeys(region.candidates + [region.method]))
-        results = translate_region(original, region, provider, registry, methods)
+        results = translate_region(
+            original, region, provider, registry, methods, variations=variations
+        )
         all_results.extend(results)
-        winner = next((r for r in results if r.method == region.method), results[0])
+        want_label = (
+            f"{region.method}#{region.variation}"
+            if (region.method in ("nano-oneshot", "nano-twostep") and variations > 1)
+            else region.method
+        )
+        winner = next((r for r in results if r.method == want_label), results[0])
         if winner.wipe is not None:
             wx, wy, _ww, _wh = winner.wipe_box
             if region.alpha_policy == "replace":

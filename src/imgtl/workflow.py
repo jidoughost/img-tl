@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from PIL import Image
 
+from . import chroma as _chroma
 from .fonts import FontRegistry, resolve_font
 from .inspect import fit_font_px, measure_source_ink, tighten_glyph_box
 from .sidecar import Region, Sidecar, load_sidecar, save_sidecar
@@ -166,7 +167,23 @@ def auto_style_sidecar(
     out_regions: list[Region] = []
     for r in sidecar.regions:
         if r.method != "render" and not force:
-            out_regions.append(r)
+            # Smart logo prep for stylized nano-* regions:
+            # auto-pick a safe chroma backdrop + alpha_policy="replace" if transparent,
+            # and suggest upscale on low-resolution retro/pixel logos.
+            x, y, w, h = r.box
+            patch_kw: dict = {}
+            if r.backdrop is None and _box_opacity(src, r.box) < 0.98:
+                crop_rgba = src.crop((x, y, x + w, y + h))
+                _kname, key_rgb = _chroma.pick_key_color(crop_rgba)
+                patch_kw["backdrop"] = f"#{key_rgb[0]:02X}{key_rgb[1]:02X}{key_rgb[2]:02X}"
+                patch_kw["alpha_policy"] = "replace"
+            if r.upscale == 1:
+                min_dim = min(w, h)
+                if min_dim < 48:
+                    patch_kw["upscale"] = 4
+                elif min_dim < 120:
+                    patch_kw["upscale"] = 2
+            out_regions.append(replace(r, **patch_kw) if patch_kw else r)
             continue
         box = r.box
         ink_hex, plate_hex, ink_h = measure_source_ink(src, box)

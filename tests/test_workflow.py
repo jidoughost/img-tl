@@ -185,3 +185,77 @@ def test_cli_skips_empty_en_by_default_unless_allow_empty(tmp_path, monkeypatch)
     assert cli.main(["run", str(img_path), "--allow-empty", "--env", str(tmp_path / "missing.env")]) == 0
     out2 = Image.open(tmp_path / "m.en.png").convert("RGBA")
     assert out2.getpixel((20, 12))[:3] == (255, 0, 0)
+
+
+def test_logo_workflow_variations_context_pad_and_auto_style(tmp_path, monkeypatch):
+    import io
+    from imgtl.pipeline import translate_image, verify_region_bounds
+    from imgtl.provider import CachingProvider, ImageProvider
+
+    seen_sizes = []
+    seen_prompts = []
+
+    class RecordingProvider(ImageProvider):
+        def erase(self, png: bytes, hint: str) -> bytes:
+            im = Image.open(io.BytesIO(png)).convert("RGB")
+            buf = io.BytesIO()
+            Image.new("RGB", im.size, (10, 20, 30)).save(buf, "PNG")
+            return buf.getvalue()
+
+        def edit(self, png: bytes, prompt: str) -> bytes:
+            im = Image.open(io.BytesIO(png)).convert("RGB")
+            seen_sizes.append(im.size)
+            seen_prompts.append(prompt)
+            # Distinct solid color per variation so we can verify winner selection
+            color = (200, 50, 50) if "[variation 2]" in prompt else (50, 200, 50)
+            buf = io.BytesIO()
+            Image.new("RGB", im.size, color).save(buf, "PNG")
+            return buf.getvalue()
+
+    # 1. Smart logo auto-style on a transparent low-res nano-oneshot logo
+    logo_img = Image.new("RGBA", (80, 40), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(logo_img)
+    draw.rectangle([24, 14, 55, 25], fill=(220, 40, 40, 255))
+    raw_sc = Sidecar(
+        image="title.png",
+        regions=[Region(id="logo", box=(20, 10, 40, 20), jp="星海", en="STAR SEA", method="nano-oneshot")],
+    )
+    styled = auto_style_sidecar(logo_img, raw_sc)
+    lr = styled.regions[0]
+    assert lr.method == "nano-oneshot"
+    assert lr.alpha_policy == "replace"
+    assert lr.backdrop is not None
+    assert lr.upscale == 4  # min(40, 20) < 48
+
+    # 2. context_pad sends expanded crop to provider, trims back to exact box (0 pixels changed outside)
+    #    and --variations 3 generates 3 distinct cached takes, pinning variation=2 cleanly
+    prov = CachingProvider(RecordingProvider(), tmp_path / "cache")
+    sc_logo = Sidecar(
+        image="title.png",
+        regions=[
+            Region(
+                id="logo",
+                box=(20, 10, 40, 20),
+                jp="星海",
+                en="STAR SEA",
+                method="nano-oneshot",
+                context_pad=8,
+                variation=2,
+            )
+        ],
+    )
+    out, results = translate_image(logo_img, sc_logo, prov, registry=None, variations=3)
+    assert [r.method for r in results] == ["nano-oneshot#1", "nano-oneshot#2", "nano-oneshot#3"]
+    assert prov.billed_calls == 3
+    # Expanded box is (12..68, 2..38) => 56x36 sent to provider
+    assert seen_sizes == [(56, 36), (56, 36), (56, 36)]
+    # Winner is variation 2 (red = 200, 50, 50)
+    assert out.getpixel((30, 15))[:3] == (200, 50, 50)
+    # Zero pixels changed outside (20, 10, 40, 20)
+    inside, outside = verify_region_bounds(logo_img, out, sc_logo)
+    assert inside > 0 and outside == 0
+
+    # Re-running with variations=1 replays pinned variation=2 from cache with 0 billed calls!
+    out_replay, _ = translate_image(logo_img, sc_logo, prov, registry=None, variations=1)
+    assert prov.billed_calls == 3
+    assert out_replay.tobytes() == out.tobytes()

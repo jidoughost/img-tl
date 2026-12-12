@@ -54,6 +54,8 @@ class Region:
     backdrop_despill: bool = True     # suppress chroma fringe on 1px edge pixels after keying
     pad_px: int = 0                   # inner padding inside box for render
     fit: str = "clip"                 # clip | shrink (step font_px down to prevent clipping)
+    variation: int = 1                # pinned take index (>= 1) for nano-* logo redraws
+    context_pad: int = 0              # surrounding px margin sent to nano-* (trimmed back to box)
     notes: str = ""
 
     def __post_init__(self):
@@ -103,6 +105,10 @@ class Region:
             raise ValueError(
                 f"region {self.id!r}: fit {self.fit!r} not in {sorted(VALID_FIT_MODES)}"
             )
+        if isinstance(self.variation, bool) or not isinstance(self.variation, int) or self.variation < 1:
+            raise ValueError(f"region {self.id!r}: variation must be an int >= 1")
+        if isinstance(self.context_pad, bool) or not isinstance(self.context_pad, int) or self.context_pad < 0:
+            raise ValueError(f"region {self.id!r}: context_pad must be an int >= 0")
         for c in self.candidates or []:
             if c not in VALID_METHODS:
                 raise ValueError(f"region {self.id!r}: candidate {c!r} not in {sorted(VALID_METHODS)}")
