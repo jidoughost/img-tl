@@ -60,8 +60,8 @@ img-tl run-dir assets/ -r -o build/ --fonts fonts.json --verify
 img-tl status assets/ -r --output-dir build/
 img-tl review-sheet assets/ -r --output-dir build/ -o review.html
 
-# Single-image shortcut (writes menu.en.png beside input, or into -o dir):
-img-tl run menu.png --verify
+# Single-image shortcut (writes menu.en.png beside input, or into -o dir; --json emits machine-readable summary):
+img-tl run menu.png --verify --json
 img-tl run menu.tl.json --fonts fonts.json --review review.html
 ```
 

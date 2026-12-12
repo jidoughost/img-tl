@@ -41,6 +41,7 @@ class CachingProvider(ImageProvider):
         if self.cache_dir is not None:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.billed_calls = 0
+        self.cache_hits = 0
 
     def cache_tag(self) -> str:
         return self.inner.cache_tag()
@@ -63,6 +64,7 @@ class CachingProvider(ImageProvider):
         for root in search_dirs:
             candidate = root / filename
             if candidate.is_file():
+                self.cache_hits += 1
                 return candidate.read_bytes()
         if self.cache_dir is None:
             raise KeyError(f"cache miss in read-only mode: {filename}")

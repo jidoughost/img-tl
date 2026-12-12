@@ -122,6 +122,90 @@ def _output_path(image_path: Path, output_dir: Path | None = None, root_dir: Pat
     return image_path.with_name(f"{image_path.stem}.en.png")
 
 
+def _run_image_report(
+    image_path,
+    provider,
+    registry,
+    collect_candidates,
+    review_path=None,
+    *,
+    verify: bool = False,
+    output_dir: Path | None = None,
+    root_dir: Path | None = None,
+    skip_empty: bool = True,
+    variations: int = 1,
+) -> tuple[Path, dict]:
+    image_path = _resolve_image_path(image_path)
+    sc_path = _sidecar_path(image_path)
+    sc = load_sidecar(sc_path)
+    original = Image.open(image_path).convert("RGBA")
+
+    hits_before = getattr(provider, "cache_hits", 0)
+    misses_before = getattr(provider, "billed_calls", 0)
+
+    out_img, results = translate_image(
+        original,
+        sc,
+        provider,
+        registry,
+        collect_candidates,
+        skip_empty=skip_empty,
+        variations=variations,
+    )
+    cache_hits = getattr(provider, "cache_hits", 0) - hits_before
+    cache_misses = getattr(provider, "billed_calls", 0) - misses_before
+
+    changed_inside, changed_outside = verify_region_bounds(original, out_img, sc)
+    rendered_ids = {r.region_id for r in results}
+    regions_total = len(sc.regions)
+    regions_rendered = len(rendered_ids)
+    regions_skipped = regions_total - regions_rendered
+
+    out_path = _output_path(image_path, output_dir=output_dir, root_dir=root_dir)
+    verified_ok = changed_outside == 0
+    report = {
+        "schema": "img-tl.run/1",
+        "ok": verified_ok,
+        "image": str(image_path),
+        "sidecar": str(sc_path),
+        "output": str(out_path),
+        "size": [out_img.width, out_img.height],
+        "regions_total": regions_total,
+        "regions_rendered": regions_rendered,
+        "regions_skipped": regions_skipped,
+        "changed_inside": changed_inside,
+        "changed_outside": changed_outside,
+        "verified": verified_ok if verify else None,
+        "cache_hits": cache_hits,
+        "cache_misses": cache_misses,
+        "review": str(review_path) if review_path else None,
+    }
+    if verify and not verified_ok:
+        raise SystemExit(
+            f"{image_path.name}: verification failed ({changed_outside} pixels changed outside declared regions)"
+        )
+    out_img.save(out_path)
+    if review_path:
+        regions = {r.id: r for r in sc.regions}
+        Path(review_path).write_text(build_review_html(results, regions), encoding="utf-8")
+    return out_path, report
+
+
+def _format_run_summary(report: dict) -> str:
+    ver = ""
+    if report["verified"] is True:
+        ver = " | verified=ok"
+    elif report["verified"] is False:
+        ver = " | verified=FAIL"
+    return (
+        f"{Path(report['image']).name} -> {Path(report['output']).name} | "
+        f"regions={report['regions_rendered']}/{report['regions_total']} "
+        f"(skipped={report['regions_skipped']}) | "
+        f"pixels={report['changed_inside']} (outside={report['changed_outside']}) | "
+        f"cache={report['cache_hits']}h/{report['cache_misses']}m{ver}"
+    )
+
+
 def run_image(
     image_path,
     provider,
@@ -135,29 +219,18 @@ def run_image(
     skip_empty: bool = True,
     variations: int = 1,
 ) -> Path:
-    image_path = _resolve_image_path(image_path)
-    sc = load_sidecar(_sidecar_path(image_path))
-    original = Image.open(image_path).convert("RGBA")
-    out_img, results = translate_image(
-        original,
-        sc,
+    out_path, _report = _run_image_report(
+        image_path,
         provider,
         registry,
         collect_candidates,
+        review_path,
+        verify=verify,
+        output_dir=output_dir,
+        root_dir=root_dir,
         skip_empty=skip_empty,
         variations=variations,
     )
-    if verify:
-        _inside, outside = verify_region_bounds(original, out_img, sc)
-        if outside > 0:
-            raise SystemExit(
-                f"{image_path.name}: verification failed ({outside} pixels changed outside declared regions)"
-            )
-    out_path = _output_path(image_path, output_dir=output_dir, root_dir=root_dir)
-    out_img.save(out_path)
-    if review_path:
-        regions = {r.id: r for r in sc.regions}
-        Path(review_path).write_text(build_review_html(results, regions), encoding="utf-8")
     return out_path
 
 
@@ -196,6 +269,7 @@ def main(argv=None) -> int:
         p.add_argument("--model", help="Override generative edit model ID")
         p.add_argument("--erase-model", help="Override generative erase model ID")
         p.add_argument("--verify", action="store_true", help="Fail if any pixel changed outside declared regions")
+        p.add_argument("--json", action="store_true", help="Emit machine-readable JSON run summary to stdout")
         p.add_argument(
             "--variations",
             type=int,
@@ -372,7 +446,7 @@ def main(argv=None) -> int:
 
     skip_empty = not args.allow_empty
     if args.cmd == "run":
-        run_image(
+        _out_path, report = _run_image_report(
             target,
             provider,
             registry,
@@ -383,8 +457,13 @@ def main(argv=None) -> int:
             skip_empty=skip_empty,
             variations=args.variations,
         )
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print(_format_run_summary(report))
     else:
         pattern = "**/*.png" if args.recursive else "*.png"
+        reports: list[dict] = []
         for img in sorted(target.glob(pattern)):
             if img.name.endswith(".en.png") or not _sidecar_path(img).exists():
                 continue
@@ -393,7 +472,7 @@ def main(argv=None) -> int:
                 rel = img.relative_to(target)
                 review = (Path(args.review) / rel).with_suffix(".html")
                 review.parent.mkdir(parents=True, exist_ok=True)
-            run_image(
+            _out_path, report = _run_image_report(
                 img,
                 provider,
                 registry,
@@ -405,4 +484,22 @@ def main(argv=None) -> int:
                 skip_empty=skip_empty,
                 variations=args.variations,
             )
+            reports.append(report)
+            if not args.json:
+                print(_format_run_summary(report))
+        if args.json:
+            summary = {
+                "schema": "img-tl.run-dir/1",
+                "ok": all(r["ok"] for r in reports),
+                "files_processed": len(reports),
+                "regions_total": sum(r["regions_total"] for r in reports),
+                "regions_rendered": sum(r["regions_rendered"] for r in reports),
+                "regions_skipped": sum(r["regions_skipped"] for r in reports),
+                "changed_inside": sum(r["changed_inside"] for r in reports),
+                "changed_outside": sum(r["changed_outside"] for r in reports),
+                "cache_hits": sum(r["cache_hits"] for r in reports),
+                "cache_misses": sum(r["cache_misses"] for r in reports),
+                "files": reports,
+            }
+            print(json.dumps(summary, indent=2))
     return 0

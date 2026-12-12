@@ -294,3 +294,57 @@ def test_rotate_90_270_180_preserves_box_bounds_and_rejects_invalid(font_registr
         assert results[0].crop.size == (16, 64)
         inside, outside = verify_region_bounds(img, out, sc)
         assert inside > 0 and outside == 0
+
+
+def test_run_and_run_dir_json_and_summary_stdout(tmp_path, fake_provider, monkeypatch, capsys):
+    from imgtl.provider import CachingProvider
+
+    img_path = tmp_path / "menu.png"
+    _make_button_png(img_path)
+    save_sidecar(
+        Sidecar(
+            image="menu.png",
+            regions=[
+                Region(id="r0", box=(4, 4, 72, 22), jp="開始", en="START", method="nano-oneshot"),
+                Region(id="r1", box=(4, 4, 20, 10), jp="未翻訳", en="", method="render"),
+            ],
+        ),
+        tmp_path / "menu.tl.json",
+    )
+
+    cache_dir = tmp_path / ".imgtl-cache"
+    monkeypatch.setattr(cli, "build_provider", lambda env, cdir, **kw: CachingProvider(fake_provider, cache_dir))
+
+    # 1. Human summary stdout (non-empty) on first run -> 1 cache miss, 0 hits
+    capsys.readouterr()
+    assert cli.main(["run", str(img_path), "--verify"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert "menu.png -> menu.en.png" in line
+    assert "regions=1/2 (skipped=1)" in line
+    assert "outside=0" in line
+    assert "cache=0h/1m" in line
+    assert "verified=ok" in line
+
+    # 2. JSON stdout on second run -> 1 cache hit, 0 misses
+    assert cli.main(["run", str(img_path), "--verify", "--json"]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert rep["schema"] == "img-tl.run/1"
+    assert rep["ok"] is True
+    assert rep["verified"] is True
+    assert rep["regions_total"] == 2
+    assert rep["regions_rendered"] == 1
+    assert rep["regions_skipped"] == 1
+    assert rep["changed_inside"] > 0
+    assert rep["changed_outside"] == 0
+    assert rep["cache_hits"] == 1
+    assert rep["cache_misses"] == 0
+
+    # 3. run-dir --verify --json aggregate
+    assert cli.main(["run-dir", str(tmp_path), "--verify", "--json"]) == 0
+    drep = json.loads(capsys.readouterr().out)
+    assert drep["schema"] == "img-tl.run-dir/1"
+    assert drep["ok"] is True
+    assert drep["files_processed"] == 1
+    assert drep["cache_hits"] == 1
+    assert drep["cache_misses"] == 0
+    assert len(drep["files"]) == 1
