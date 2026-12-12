@@ -125,6 +125,7 @@ Required per region: `id`, `box` (`[x, y, w, h]`, `w > 0`, `h > 0`), `jp`, `en`.
 | `fill`, `stroke`, `glow` | color / `{color, width}` / `{color, radius, strength}` | Deterministic `render` styling. |
 | `align` | `"left"` \| `"center"` \| `"right"` | Default `"left"`. |
 | `orientation` | `"horizontal"` \| `"vertical"` | Supports right-to-left top-to-bottom *tategaki* columns (with automatic uniform glyph sizing across sibling vertical regions). |
+| `rotate` | `0` \| `90` \| `180` \| `270` | Lossless CCW rotation (in degrees) to orient rotated/tate screen text upright before erase/render, then rotated back to exact `box`. |
 | `font_px`, `pad_px`, `fit` | `int` / `int` / `"clip"` \| `"shrink"` | `fit: "shrink"` steps `font_px` down to a 5px floor until rasterized pixels fit inside `[pad_px, w - pad_px)`. |
 | `crisp` | `bool` | 1-bit un-antialiased glyph rasterization for `render`; `NEAREST` downsample for `nano-*`. |
 | `upscale` | `int >= 1` | Nearest-neighbor upscale before `nano-*` calls, downsampled back (`NEAREST` if `crisp`, else `BOX`). |

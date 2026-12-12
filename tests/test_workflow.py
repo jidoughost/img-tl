@@ -259,3 +259,38 @@ def test_logo_workflow_variations_context_pad_and_auto_style(tmp_path, monkeypat
     out_replay, _ = translate_image(logo_img, sc_logo, prov, registry=None, variations=1)
     assert prov.billed_calls == 3
     assert out_replay.tobytes() == out.tobytes()
+
+
+def test_rotate_90_270_180_preserves_box_bounds_and_rejects_invalid(font_registry):
+    from imgtl.pipeline import translate_image, verify_region_bounds
+
+    with pytest.raises(ValueError, match="rotate"):
+        Region(id="bad", box=(0, 0, 10, 10), jp="a", en="A", rotate=45)
+    with pytest.raises(ValueError, match="rotate"):
+        Region(id="bad_bool", box=(0, 0, 10, 10), jp="a", en="A", rotate=True)
+
+    # Tall narrow box (16x64) representing a 90-degree rotated banner on a tate screen
+    img = Image.new("RGBA", (40, 80), (15, 25, 35, 255))
+    for angle in (90, 180, 270):
+        sc = Sidecar(
+            image="tate.png",
+            regions=[
+                Region(
+                    id=f"r_{angle}",
+                    box=(12, 8, 16, 64),
+                    jp="開始",
+                    en="START",
+                    method="render",
+                    erase_method="solid",
+                    erase_color="#102030",
+                    fill="#FFFFFF",
+                    align="center",
+                    rotate=angle,
+                )
+            ],
+        )
+        out, results = translate_image(img, sc, provider=None, registry=font_registry)
+        assert out.size == img.size
+        assert results[0].crop.size == (16, 64)
+        inside, outside = verify_region_bounds(img, out, sc)
+        assert inside > 0 and outside == 0

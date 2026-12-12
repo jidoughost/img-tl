@@ -248,32 +248,48 @@ def _render_insert(region, base, registry):
     ).convert("RGBA")
 
 
+def _rotate_exact(img: Image.Image, angle: int) -> Image.Image:
+    """Lossless right-angle rotation (0/90/180/270 or -90/-180/-270)."""
+    norm = angle % 360
+    if norm == 0:
+        return img
+    return img.rotate(norm, expand=True)
+
+
 def _translate_region_decoupled(original, region, provider, registry):
     """Erase the SOURCE box and render the replacement text at a DIFFERENT
     TARGET box — its own location/size/orientation. The erase is keyed by the
     source box, so moving the target re-renders for free."""
     sx, sy, sw, sh = region.box
     tx, ty, tw, th = region.target
-    src_crop = original.crop((sx, sy, sx + sw, sy + sh)).convert("RGBA")
+    rot = region.rotate
+    src_crop_raw = original.crop((sx, sy, sx + sw, sy + sh)).convert("RGBA")
+    src_crop = _rotate_exact(src_crop_raw, rot)
+    rsw, rsh = src_crop.size
     src_alpha = src_crop.getchannel("A")
     src_chroma_png, _backdrop_rgb = _prepare_erase_chroma(src_crop, region)
     plate = _clean_plate(src_crop, src_chroma_png, region, provider).resize(
-        (sw, sh), _plate_resample_filter(region)
+        (rsw, rsh), _plate_resample_filter(region)
     )
     wipe = plate.convert("RGBA")
     if region.alpha_policy == "replace":
         wipe.putalpha(_clean_plate_alpha(src_crop, region))
     else:
         wipe.putalpha(src_alpha)
-    layer = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
-    insert = _render_insert(region, layer, registry).resize((tw, th))
+    wipe = _rotate_exact(wipe, -rot)
+    plate_out = _rotate_exact(plate, -rot)
+
+    rtw, rth = (th, tw) if rot in (90, 270) else (tw, th)
+    layer = Image.new("RGBA", (rtw, rth), (0, 0, 0, 0))
+    insert = _render_insert(region, layer, registry).resize((rtw, rth))
+    insert = _rotate_exact(insert, -rot)
     return [
         RegionResult(
             region.id,
             "render",
             insert,
-            plate,
-            src_crop,
+            plate_out,
+            src_crop_raw,
             paste_box=region.target,
             wipe=wipe,
             wipe_box=region.box,
@@ -305,7 +321,10 @@ def translate_region(original, region, provider, registry, methods, *, variation
         return _translate_region_decoupled(original, region, provider, registry)
 
     x, y, w, h = region.box
-    orig_crop = original.crop((x, y, x + w, y + h)).convert("RGBA")
+    rot = region.rotate
+    orig_crop_raw = original.crop((x, y, x + w, y + h)).convert("RGBA")
+    orig_crop = _rotate_exact(orig_crop_raw, rot)
+    rw, rh = orig_crop.size
     orig_alpha = orig_crop.getchannel("A")
     chroma_png, backdrop_rgb = _prepare_erase_chroma(orig_crop, region)
 
@@ -313,11 +332,20 @@ def translate_region(original, region, provider, registry, methods, *, variation
     exp_box, (inner_dx, inner_dy) = _expanded_crop_box(original, region.box, region.context_pad)
     exp_w, exp_h = exp_box[2] - exp_box[0], exp_box[3] - exp_box[1]
     if region.context_pad > 0 and (exp_w != w or exp_h != h):
-        exp_crop = original.crop(exp_box).convert("RGBA")
+        exp_crop_raw = original.crop(exp_box).convert("RGBA")
+        exp_crop = _rotate_exact(exp_crop_raw, rot)
         exp_chroma_png, _ = _prepare_erase_chroma(exp_crop, region)
     else:
         exp_crop = orig_crop
         exp_chroma_png = chroma_png
+    rexp_w, rexp_h = exp_crop.size
+
+    def _trim_expanded(img_rot: Image.Image) -> Image.Image:
+        if exp_w == w and exp_h == h:
+            return img_rot
+        unrot = _rotate_exact(img_rot, -rot)
+        trimmed = unrot.crop((inner_dx, inner_dy, inner_dx + w, inner_dy + h))
+        return _rotate_exact(trimmed, rot)
 
     vhint = (
         " The original Japanese is written vertically (top-to-bottom, "
@@ -356,9 +384,8 @@ def translate_region(original, region, provider, registry, methods, *, variation
                 )
                 prompt = _variation_prompt(base_prompt, take_idx)
                 result_rgb = _from_png(provider.edit(exp_chroma_png, prompt)).convert("RGB")
-                result_rgb = _downsample_from_nano(result_rgb, (exp_w, exp_h), region)
-                if exp_w != w or exp_h != h:
-                    result_rgb = result_rgb.crop((inner_dx, inner_dy, inner_dx + w, inner_dy + h))
+                result_rgb = _downsample_from_nano(result_rgb, (rexp_w, rexp_h), region)
+                result_rgb = _trim_expanded(result_rgb)
                 plate = None
                 crop = (
                     _chroma.key_out(
@@ -382,8 +409,9 @@ def translate_region(original, region, provider, registry, methods, *, variation
                     )
                     prompt = _variation_prompt(base_prompt, take_idx)
                     if exp_w != w or exp_h != h:
-                        twostep_base = exp_crop.copy()
-                        twostep_base.paste(plate.convert("RGBA"), (inner_dx, inner_dy))
+                        twostep_raw = original.crop(exp_box).convert("RGBA")
+                        twostep_raw.paste(_rotate_exact(plate.convert("RGBA"), -rot), (inner_dx, inner_dy))
+                        twostep_base = _rotate_exact(twostep_raw, rot)
                     else:
                         twostep_base = plate
                     plate_for_edit = (
@@ -393,9 +421,8 @@ def translate_region(original, region, provider, registry, methods, *, variation
                     )
                     edit_png = _to_png(_upscale_for_nano(plate_for_edit, region.upscale))
                     result_rgb = _from_png(provider.edit(edit_png, prompt)).convert("RGB")
-                    result_rgb = _downsample_from_nano(result_rgb, (exp_w, exp_h), region)
-                    if exp_w != w or exp_h != h:
-                        result_rgb = result_rgb.crop((inner_dx, inner_dy, inner_dx + w, inner_dy + h))
+                    result_rgb = _downsample_from_nano(result_rgb, (rexp_w, rexp_h), region)
+                    result_rgb = _trim_expanded(result_rgb)
                     crop = (
                         _chroma.key_out(
                             result_rgb,
@@ -431,19 +458,21 @@ def translate_region(original, region, provider, registry, methods, *, variation
                     result_img = (
                         drawn if region.alpha_policy == "replace" else drawn.convert("RGB")
                     )
-                    crop = result_img.resize((w, h)).convert("RGBA")
+                    crop = result_img.resize((rw, rh)).convert("RGBA")
                 else:
                     raise ValueError(f"unknown method {method!r}")
 
             if region.alpha_policy == "preserve":
                 crop.putalpha(orig_alpha)
+            crop_out = _rotate_exact(crop, -rot)
+            plate_out = None if plate is None else _rotate_exact(plate.copy(), -rot)
             results.append(
                 RegionResult(
                     region.id,
                     label,
-                    crop,
-                    None if plate is None else plate.copy(),
-                    orig_crop,
+                    crop_out,
+                    plate_out,
+                    orig_crop_raw,
                 )
             )
     return results

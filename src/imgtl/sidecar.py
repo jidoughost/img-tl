@@ -12,6 +12,7 @@ VALID_ALPHA_POLICIES = {"preserve", "replace"}
 VALID_FIT_MODES = {"clip", "shrink"}
 VALID_ALIGNS = {"left", "center", "right"}
 VALID_ORIENTATIONS = {"horizontal", "vertical"}
+VALID_ROTATIONS = {0, 90, 180, 270}
 
 
 def _validate_rect(rect, region_id: str, field_name: str) -> tuple[int, int, int, int]:
@@ -56,6 +57,7 @@ class Region:
     fit: str = "clip"                 # clip | shrink (step font_px down to prevent clipping)
     variation: int = 1                # pinned take index (>= 1) for nano-* logo redraws
     context_pad: int = 0              # surrounding px margin sent to nano-* (trimmed back to box)
+    rotate: int = 0                   # CCW degrees (0|90|180|270) to orient crop upright before render/erase
     notes: str = ""
 
     def __post_init__(self):
@@ -109,6 +111,10 @@ class Region:
             raise ValueError(f"region {self.id!r}: variation must be an int >= 1")
         if isinstance(self.context_pad, bool) or not isinstance(self.context_pad, int) or self.context_pad < 0:
             raise ValueError(f"region {self.id!r}: context_pad must be an int >= 0")
+        if isinstance(self.rotate, bool) or self.rotate not in VALID_ROTATIONS:
+            raise ValueError(
+                f"region {self.id!r}: rotate {self.rotate!r} not in {sorted(VALID_ROTATIONS)}"
+            )
         for c in self.candidates or []:
             if c not in VALID_METHODS:
                 raise ValueError(f"region {self.id!r}: candidate {c!r} not in {sorted(VALID_METHODS)}")

@@ -31,6 +31,11 @@ dev = ["pytest>=8", "ruff>=0.6"]
 [project.scripts]
 img-tl = "imgtl.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/jidoughost/img-tl"
+Repository = "https://github.com/jidoughost/img-tl"
+Issues = "https://github.com/jidoughost/img-tl/issues"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
