@@ -41,18 +41,31 @@ Create a sibling `<image>.tl.json` beside `menu.png`:
 Run:
 
 ```bash
-# Accepts either the PNG or the .tl.json directly (--verify enforces 0 changed pixels outside boxes)
+# End-to-end folder workflow:
+# 1. Batch-detect text regions across raw PNGs (optional: requires GEMINI_API_KEY + img-tl[gemini])
+img-tl detect-dir assets/ -r --auto-style
+
+# 2. Export all strings to one CSV (or JSON), translate the 'en' column, and merge back
+img-tl export-strings assets/ -r -o strings.csv
+img-tl import-strings assets/ -i strings.csv
+
+# 3. Auto-style flat regions offline (sample source ink, tighten boxes, fit font_px)
+img-tl auto-style assets/ -r --fonts fonts.json
+
+# 4. Render clean original-filename PNGs into build/ with pixel-conservation verification
+#    (untranslated en="" regions are skipped safely unless --allow-empty is passed)
+img-tl run-dir assets/ -r -o build/ --fonts fonts.json --verify
+
+# 5. Check progress and open the full-screen before/after visual QA sheet
+img-tl status assets/ -r --output-dir build/
+img-tl review-sheet assets/ -r --output-dir build/ -o review.html
+
+# Single-image shortcut (writes menu.en.png beside input, or into -o dir):
 img-tl run menu.png --verify
 img-tl run menu.tl.json --fonts fonts.json --review review.html
-
-# Batch a directory (add -r / --recursive for nested folders)
-img-tl run-dir assets/ --recursive --verify --review reviews/
-
-# Auto-detect source text regions (requires GEMINI_API_KEY + img-tl[gemini])
-img-tl detect menu.png --write-sidecar
 ```
 
-Output is written to `menu.en.png` beside the input. Generative calls are cached under `.imgtl-cache/` so re-runs and style tweaks never re-bill.
+Without `-o / --output-dir`, output is written to `<stem>.en.png` beside the input. Generative calls are cached under `.imgtl-cache/` so re-runs and style tweaks never re-bill.
 
 ## Configuration (Optional — Only for Generative / Detect Calls)
 

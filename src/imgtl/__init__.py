@@ -16,6 +16,13 @@ from .preview import PreviewResult, clean_plate, crop, preview_region
 from .provider import CachingProvider, ImageProvider, NanoBananaProvider
 from .review import build_review_html
 from .sidecar import Region, Sidecar, load_sidecar, save_sidecar
+from .workflow import (
+    auto_style_sidecar,
+    build_folder_review_html,
+    collect_status,
+    export_strings,
+    import_strings,
+)
 
 __version__ = "0.1.0"
 
@@ -33,12 +40,17 @@ __all__ = [
     "RegionDetector",
     "RegionResult",
     "Sidecar",
+    "auto_style_sidecar",
+    "build_folder_review_html",
     "build_review_html",
     "clean_plate",
+    "collect_status",
     "crop",
     "detect_regions",
     "discover_default_font",
+    "export_strings",
     "fit_font_px",
+    "import_strings",
     "load_sidecar",
     "measure_source_ink",
     "measure_text_ink",

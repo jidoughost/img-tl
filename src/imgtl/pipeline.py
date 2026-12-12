@@ -396,12 +396,22 @@ def translate_region(original, region, provider, registry, methods):
     return results
 
 
-def translate_image(original, sc, provider, registry, collect_candidates=False):
+def translate_image(
+    original,
+    sc,
+    provider,
+    registry,
+    collect_candidates=False,
+    *,
+    skip_empty: bool = False,
+):
     original = original.convert("RGBA")
     out = original.copy()
     all_results = []
     regions = _unify_vertical_sizes(sc.regions, registry)
     for region in regions:
+        if skip_empty and not region.en.strip():
+            continue
         methods = [region.method]
         if collect_candidates and region.candidates:
             methods = list(dict.fromkeys(region.candidates + [region.method]))
