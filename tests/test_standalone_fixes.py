@@ -14,7 +14,7 @@ from imgtl.sidecar import Region, Sidecar, load_sidecar, save_sidecar
 
 
 def test_public_top_level_exports():
-    assert imgtl.__version__ == "0.1.0"
+    assert imgtl.__version__ == "0.1.1"
     for name in ("Region", "Sidecar", "translate_image", "FontRegistry", "CachingProvider", "detect_regions"):
         assert hasattr(imgtl, name)
 
