@@ -2,7 +2,7 @@
 
 Translate text baked into images (menus, UI textures, banners, sprites, title art) with exact pixel-dimension preservation: **`PNG + sidecar.tl.json -> exact-size .en.png`**.
 
-Every pixel outside declared regions stays bit-for-bit identical to the source image. Offline deterministic rendering (`method: "render"` with `erase_method` in `solid` / `edge-fill` / `clear`) requires **only Pillow** and zero API keys; optional generative erase/redraw plugs into Gemini (`img-tl[gemini]`) or any custom `ImageProvider` behind an atomic content-addressed disk cache.
+Every pixel outside declared regions stays bit-for-bit identical to the source image. Offline deterministic rendering (`method: "render"` with `erase_method` in `solid` / `edge-fill` / `clear`) requires **only Pillow** and zero API keys; optional generative erase/redraw plugs into Gemini (`img-tl[gemini]`) or any custom `ImageProvider` behind an atomic content-addressed disk cache. In sidecars and CLI flags, `nano` (`nano-oneshot` / `nano-twostep`) refers to this optional Gemini image model.
 
 ## Install
 
@@ -38,31 +38,34 @@ Create a sibling `<image>.tl.json` beside `menu.png`:
 }
 ```
 
-Run:
+### Offline workflow (no API key required)
 
 ```bash
-# End-to-end folder workflow:
-# 1. Batch-detect text regions across raw PNGs (optional: requires GEMINI_API_KEY + img-tl[gemini])
-img-tl detect-dir assets/ -r --auto-style
-
-# 2. Export all strings to one CSV (or JSON), translate the 'en' column, and merge back
+# 1. Export all strings to one CSV (or JSON), translate the 'en' column, and merge back
 img-tl export-strings assets/ -r -o strings.csv
 img-tl import-strings assets/ -i strings.csv
 
-# 3. Auto-style flat regions offline (sample source ink, tighten boxes, fit font_px)
+# 2. Auto-style flat regions offline (sample source ink, tighten boxes, fit font_px)
 img-tl auto-style assets/ -r --fonts fonts.json
 
-# 4. Render clean original-filename PNGs into build/ with pixel-conservation verification
+# 3. Render clean original-filename PNGs into build/ with pixel-conservation verification
 #    (untranslated en="" regions are skipped safely unless --allow-empty is passed)
 img-tl run-dir assets/ -r -o build/ --fonts fonts.json --verify
 
-# 5. Check progress and open the full-screen before/after visual QA sheet
+# 4. Check progress and open the full-screen before/after visual QA sheet
 img-tl status assets/ -r --output-dir build/
 img-tl review-sheet assets/ -r --output-dir build/ -o review.html
 
 # Single-image shortcut (writes menu.en.png beside input, or into -o dir; --json emits machine-readable summary):
 img-tl run menu.png --verify --json
 img-tl run menu.tl.json --fonts fonts.json --review review.html
+```
+
+### Optional: auto-detect regions with Gemini (`GEMINI_API_KEY` + `img-tl[gemini]`)
+
+```bash
+# Run before step 1 above if you want Gemini to draft <image>.tl.json sidecars from raw PNGs:
+img-tl detect-dir assets/ -r --auto-style
 ```
 
 Without `-o / --output-dir`, output is written to `<stem>.en.png` beside the input. Generative calls are cached under `.imgtl-cache/` so re-runs and style tweaks never re-bill.
