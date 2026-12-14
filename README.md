@@ -68,7 +68,7 @@ img-tl run menu.tl.json --fonts fonts.json --review review.html
 img-tl detect-dir assets/ -r --auto-style
 ```
 
-Without `-o / --output-dir`, output is written to `<stem>.en.png` beside the input. Generative calls are cached under `.imgtl-cache/` so re-runs and style tweaks never re-bill.
+Without `-o / --output-dir`, output is written to `<stem>.en.png` beside the input. `--fonts fonts.json` is optional (omit it to use built-in font defaults). Generative calls are cached under `.imgtl-cache/` by prompt and input hash, so identical re-runs and offline style tweaks avoid re-billing while prompt or source-image changes invoke the provider again.
 
 ## Logo & Stylized Art Workflow (Gemini)
 
